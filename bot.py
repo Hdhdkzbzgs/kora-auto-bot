@@ -15,28 +15,14 @@ def update_matches():
         response = requests.get(fixtures_url)
         data = response.json()
         matches = data.get("response", [])
-        print(f"تم العثور على {len.matches if hasattr(len, 'matches') else len(matches)} مباراة اليوم.")
+        print(f"تم العثور على {len(matches)} مباراة اليوم.")
         
         for match in matches:
             fixture_id = str(match['fixture']['id'])
             home_team = match['teams']['home']['name']
             away_team = match['teams']['away']['name']
             
-            print(checking match: {home_team} vs {away_team} (ID: {fixture_id}))
-            
-            # --- هنا يمكنك إضافة كود السكرابينغ (Scraping) لاحقاً لجلب الرابط من المصدر ---
-            # مثال: 
-            # stream_url = scrape_from_source(home_team, away_team)
-            
-            # إذا وجدنا الرابط، نرسله تلقائياً لموقعك:
-            # if stream_url:
-            #     payload = {
-            #         "fixture_id": fixture_id,
-            #         "direct_url": stream_url,
-            #         "hidden": False
-            #     }
-            #     res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
-            #     print(f"تم تحديث رابط مباراة {home_team} بنجاح!")
+            print(f"مباراة: {home_team} ضد {away_team} (ID: {fixture_id})")
 
     except Exception as e:
         print(f"حدث خطأ: {e}")
