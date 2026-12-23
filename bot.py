@@ -6,7 +6,7 @@ BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
 def sync_schedule_and_streams():
-    print("--- بدأ تشغيل التزامن الشامل (اليوم + الأمس + الغد) ---")
+    print("--- بدأ تشغيل التزامن الشامل (ضبط التوقيت بدقة) ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -15,7 +15,6 @@ def sync_schedule_and_streams():
         "Referer": "https://usirtv.com/"
     }
     
-    # الصفحات التي سنقوم بسحبها من موقع المصدر (اليوم، الأمس، الغد)
     pages_to_scrape = [
         SOURCE_URL,
         f"{SOURCE_URL}/yesterday",
@@ -24,7 +23,6 @@ def sync_schedule_and_streams():
     
     try:
         total_cards = []
-        
         for page_url in pages_to_scrape:
             try:
                 src_response = requests.get(page_url, headers=headers)
@@ -34,11 +32,10 @@ def sync_schedule_and_streams():
                     if not cards:
                         cards = src_soup.select('.card')
                     total_cards.extend(cards)
-                    print(f"📌 تم العثور على {len(cards)} مباراة في الصفحة: {page_url}")
             except Exception as e:
                 print(f"⚠️ خطأ في سحب الصفحة {page_url}: {e}")
 
-        print(f"📦 إجمالي المباريات المسحوبة من جميع الأيام: {len(total_cards)}")
+        print(f"📦 إجمالي المباريات المسحوبة: {len(total_cards)}")
 
         for card in total_cards:
             match_link = card.get('href', '')
@@ -51,7 +48,16 @@ def sync_schedule_and_streams():
                 
                 home = tname_elements[0].text.strip() if len(tname_elements) > 0 else "مضيف"
                 away = tname_elements[1].text.strip() if len(tname_elements) > 1 else "ضيف"
-                kick_time = kick_element.get('data-kickoff', datetime.datetime.now().isoformat()) if kick_element else datetime.datetime.now().isoformat()
+                
+                # استخراج التوقيت الحقيقي بدقة من data-kickoff
+                kick_time = ""
+                if kick_element:
+                    kick_time = kick_element.get('data-kickoff', '')
+                
+                if not kick_time:
+                    kick_time = datetime.datetime.now().isoformat()
+
+                print(f"🔍 مباراة: {home} vs {away} | التوقيت: {kick_time}")
 
                 stream_url = ""
                 try:
@@ -74,7 +80,7 @@ def sync_schedule_and_streams():
                     "league_name": "مباريات اليوم",
                     "league_logo": "",
                     "match_time": kick_time,
-                    "match_date": datetime.datetime.now().strftime("%Y-%m-%d"),
+                    "match_date": kick_time.split('T')[0] if 'T' in kick_time else datetime.datetime.now().strftime("%Y-%m-%d"),
                     "direct_url": stream_url,
                     "channel_ids": [],
                     "hidden": False
