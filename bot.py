@@ -6,26 +6,50 @@ BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
 def update_matches():
-    print("--- بدأ تشغيل بوت تحديث المباريات الذكي ---")
+    print("--- بدأ تشغيل بوت تحديث المباريات الذكي (رسمية + يدوية) ---")
     
     today = datetime.datetime.now().strftime("%Y-%m-%d")
     fixtures_url = f"{BASE_URL}/api/fixtures?date={today}"
+    manual_url = f"{BASE_URL}/api/manual-matches"
     
     try:
-        # 1. جلب مباريات موقعك
-        response = requests.get(fixtures_url)
-        data = response.json()
-        matches = data.get("response", [])
-        print(f"تم العثور على {len(matches)} مباراة في موقعك اليوم.")
+        all_matches = []
+        
+        # 1. جلب المباريات الرسمية
+        try:
+            res_fix = requests.get(fixtures_url)
+            fix_data = res_fix.json().get("response", [])
+            for f in fix_data:
+                all_matches.append({
+                    "id": str(f['fixture']['id']),
+                    "home": f['teams']['home']['name'],
+                    "away": f['teams']['away']['name']
+                })
+        except:
+            pass
 
-        # 2. جلب صفحة موقع المصدر usirtv.com
+        # 2. جلب المباريات اليدوية (Manual Matches)
+        try:
+            res_man = requests.get(manual_url)
+            man_data = res_man.json()
+            for m in man_data:
+                all_matches.append({
+                    "id": f"manual-{m['id']}",
+                    "home": m['home_name'],
+                    "away": m['away_name']
+                })
+        except:
+            pass
+
+        print(f"إجمالي المباريات في موقعك (رسمية + يدوية): {len(all_matches)}")
+
+        # 3. جلب موقع المصدر usirtv.com
         src_response = requests.get(SOURCE_URL, headers={"User-Agent": "Mozilla/5.0"})
         src_soup = BeautifulSoup(src_response.text, 'html.parser')
         
         source_cards = src_soup.select('.card')
         print(f"تم العثور على {len(source_cards)} مباراة في موقع المصدر.")
 
-        # استخراج روابط المصدر وتخزينها
         source_matches = []
         for card in source_cards:
             match_link = card.get('href', '')
@@ -39,19 +63,16 @@ def update_matches():
                     away = tname_elements[1].text.strip()
                     source_matches.append({'home': home, 'away': away, 'link': match_link})
 
-        print(f"تم تحليل {len(source_matches)} مباراة من المصدر بنجاح.")
-
-        # 3. المطابقة والتحديث
-        for match in matches:
-            fixture_id = str(match['fixture']['id'])
-            home_team = match['teams']['home']['name']
-            away_team = match['teams']['away']['name']
+        # 4. المطابقة والتحديث
+        for match in all_matches:
+            fixture_id = match['id']
+            home_team = match['home']
+            away_team = match['away']
             
-            print(f"جاري مطابقة: {home_team} ضد {away_team}")
+            print(f"جاري مطابقة: {home_team} ضد {away_team} (ID: {fixture_id})")
             
             matched_stream_url = ""
             for sm in source_matches:
-                # مطابقة أسماء الفرق
                 if (home_team.lower() in sm['home'].lower() or sm['home'].lower() in home_team.lower()) and \
                    (away_team.lower() in sm['away'].lower() or sm['away'].lower() in away_team.lower()):
                     
