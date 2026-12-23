@@ -6,7 +6,7 @@ BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
 def update_matches():
-    print("--- بدأ تشغيل بوت تحديث المباريات الذكي (رسمية + يدوية) ---")
+    print("--- بدأ تشغيل بوت تحديث المباريات المحسّن ---")
     
     today = datetime.datetime.now().strftime("%Y-%m-%d")
     fixtures_url = f"{BASE_URL}/api/fixtures?date={today}"
@@ -28,7 +28,7 @@ def update_matches():
         except:
             pass
 
-        # 2. جلب المباريات اليدوية (Manual Matches)
+        # 2. جلب المباريات اليدوية
         try:
             res_man = requests.get(manual_url)
             man_data = res_man.json()
@@ -41,7 +41,7 @@ def update_matches():
         except:
             pass
 
-        print(f"إجمالي المباريات في موقعك (رسمية + يدوية): {len(all_matches)}")
+        print(f"إجمالي المباريات في موقعك: {len(all_matches)}")
 
         # 3. جلب موقع المصدر usirtv.com
         src_response = requests.get(SOURCE_URL, headers={"User-Agent": "Mozilla/5.0"})
@@ -62,19 +62,24 @@ def update_matches():
                     home = tname_elements[0].text.strip()
                     away = tname_elements[1].text.strip()
                     source_matches.append({'home': home, 'away': away, 'link': match_link})
+                    print(f" [موقع المصدر] {home} vs {away}")
 
-        # 4. المطابقة والتحديث
+        # 4. المطابقة والتحديث الذكية
         for match in all_matches:
             fixture_id = match['id']
-            home_team = match['home']
-            away_team = match['away']
+            home_team = match['home'].strip()
+            away_team = match['away'].strip()
             
-            print(f"جاري مطابقة: {home_team} ضد {away_team} (ID: {fixture_id})")
+            print(f"🔍 جاري مطابقة: {home_team} ضد {away_team} (ID: {fixture_id})")
             
             matched_stream_url = ""
             for sm in source_matches:
-                if (home_team.lower() in sm['home'].lower() or sm['home'].lower() in home_team.lower()) and \
-                   (away_team.lower() in sm['away'].lower() or sm['away'].lower() in away_team.lower()):
+                # مطابقة مرنة تعتمد على الكلمات الأساسية
+                src_home = sm['home']
+                src_away = sm['away']
+                
+                if (home_team in src_home or src_home in home_team or any(w in src_home for w in home_team.split() if len(w) > 3)) and \
+                   (away_team in src_away or src_away in away_team or any(w in src_away for w in away_team.split() if len(w) > 3)):
                     
                     try:
                         match_page = requests.get(sm['link'], headers={"User-Agent": "Mozilla/5.0"})
@@ -86,11 +91,11 @@ def update_matches():
                         else:
                             matched_stream_url = sm['link']
                     except Exception as e:
-                        print(f"خطأ في جلب صفحة المباراة من المصدر: {e}")
+                        print(f"خطأ في جلب صفحة المباراة: {e}")
                     break
 
             if matched_stream_url:
-                print(f"✅ وجدنا رابط للمباراة {home_team} vs {away_team}: {matched_stream_url}")
+                print(f"✅ تم بنجاح! وجدنا رابط لـ {home_team} vs {away_team}: {matched_stream_url}")
                 
                 payload = {
                     "fixture_id": fixture_id,
@@ -101,7 +106,7 @@ def update_matches():
                 update_res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
                 print(f"📡 رد الموقع: {update_res.status_code}")
             else:
-                print(f"⏳ لم يتم العثور على رابط مباشر بعد لـ {home_team} vs {away_team}")
+                print(f"⏳ لم تتطابق الأسماء بعد لـ {home_team} vs {away_team}")
 
     except Exception as e:
         print(f"حدث خطأ عام: {e}")
