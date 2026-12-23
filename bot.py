@@ -5,8 +5,19 @@ import datetime
 BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
+def clean_team_name(name):
+    # تنظيف الاسم من الكلمات الزائدة لتسهيل المطابقة الدقيقة
+    if not name:
+        return set()
+    n = name.lower()
+    for word in ["السعودي", "المغربي", "المصري", "التونسي", "الجزائري", "نادي", "الرياضي", "الدورى", "إتحاد", "اتحاد"]:
+        n = n.replace(word, "")
+    # إزالة التعريف والمسافات الزائدة
+    words = [w.strip("ال") for w in n.split() if len(w.strip("ال")) > 2]
+    return set(words)
+
 def update_matches():
-    print("--- بدأ تشغيل بوت تحديث المباريات المحسّن ---")
+    print("--- بدأ تشغيل بوت تحديث المباريات الذكي (مطابقة ذكية) ---")
     
     today = datetime.datetime.now().strftime("%Y-%m-%d")
     fixtures_url = f"{BASE_URL}/api/fixtures?date={today}"
@@ -61,26 +72,32 @@ def update_matches():
                 if len(tname_elements) >= 2:
                     home = tname_elements[0].text.strip()
                     away = tname_elements[1].text.strip()
-                    source_matches.append({'home': home, 'away': away, 'link': match_link})
-                    print(f" [موقع المصدر] {home} vs {away}")
+                    source_matches.append({
+                        'home': home, 
+                        'away': away, 
+                        'link': match_link,
+                        'home_words': clean_team_name(home),
+                        'away_words': clean_team_name(away)
+                    })
 
-        # 4. المطابقة والتحديث الذكية
+        # 4. المطابقة الذكية
         for match in all_matches:
             fixture_id = match['id']
-            home_team = match['home'].strip()
-            away_team = match['away'].strip()
+            home_team = match['home']
+            away_team = match['away']
+            
+            h_words = clean_team_name(home_team)
+            a_words = clean_team_name(away_team)
             
             print(f"🔍 جاري مطابقة: {home_team} ضد {away_team} (ID: {fixture_id})")
             
             matched_stream_url = ""
             for sm in source_matches:
-                # مطابقة مرنة تعتمد على الكلمات الأساسية
-                src_home = sm['home']
-                src_away = sm['away']
+                # التحقق هل الكلمات الأساسية متقاطعة (مثل أهلي ونصر)
+                home_match = bool(h_words & sm['home_words']) or any(hw in sm['home'] for hw in h_words)
+                away_match = bool(a_words & sm['away_words']) or any(aw in sm['away'] for aw in a_words)
                 
-                if (home_team in src_home or src_home in home_team or any(w in src_home for w in home_team.split() if len(w) > 3)) and \
-                   (away_team in src_away or src_away in away_team or any(w in src_away for w in away_team.split() if len(w) > 3)):
-                    
+                if home_match and away_match:
                     try:
                         match_page = requests.get(sm['link'], headers={"User-Agent": "Mozilla/5.0"})
                         match_soup = BeautifulSoup(match_page.text, 'html.parser')
