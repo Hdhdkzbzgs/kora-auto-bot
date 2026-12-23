@@ -6,17 +6,28 @@ BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
 def sync_schedule_and_streams():
-    print("--- بدأ تشغيل التزامن الشامل: الجدول والروابط من usirtv.com ---")
+    print("--- بدأ تشغيل التزامن الشامل (مع headers متقدمة) ---")
+    
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Referer": "https://usirtv.com/"
+    }
     
     try:
         # 1. جلب صفحة موقع المصدر usirtv.com
-        src_response = requests.get(SOURCE_URL, headers={"User-Agent": "Mozilla/5.0"})
+        src_response = requests.get(SOURCE_URL, headers=headers)
+        print(f"📡 حالة الاتصال بـ usirtv.com: {src_response.status_code}")
+        
         src_soup = BeautifulSoup(src_response.text, 'html.parser')
         
-        source_cards = src_soup.select('.card')
-        print(f"📌 تم العثور على {len(source_cards)} مباراة في موقع المصدر اليوم.")
-
-        synced_matches = []
+        # البحث عن البطاقات بمحددات أدق
+        source_cards = src_soup.find_all('a', class_='card')
+        if not source_cards:
+            source_cards = src_soup.select('.card')
+            
+        print(f"📌 تم العثور على {len(source_cards)} مباراة في موقع المصدر.")
 
         for card in source_cards:
             match_link = card.get('href', '')
@@ -33,10 +44,9 @@ def sync_schedule_and_streams():
 
                 print(f"🔍 فحص مباراة المصدر: {home} vs {away}")
 
-                # 2. زيارة صفحة المباراة في المصدر لجلب رابط البث
                 stream_url = ""
                 try:
-                    match_page = requests.get(match_link, headers={"User-Agent": "Mozilla/5.0"})
+                    match_page = requests.get(match_link, headers=headers)
                     match_soup = BeautifulSoup(match_page.text, 'html.parser')
                     
                     iframe = match_soup.find('iframe')
@@ -62,12 +72,11 @@ def sync_schedule_and_streams():
                     "hidden": False
                 }
                 
-                # إرسال المباراة مباشرة إلى موقعك
                 res = requests.post(f"{BASE_URL}/api/manual-matches", json=match_data)
                 print(f"   📡 إرسال {home} vs {away}... رد السيرفر: {res.status_code}")
 
     except Exception as e:
-        print(f"❌ حدث خطأ عام في التزامن الشامل: {e}")
+        print(f"❌ حدث خطأ عام: {e}")
 
 if __name__ == "__main__":
     sync_schedule_and_streams()
