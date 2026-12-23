@@ -6,7 +6,7 @@ BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
 def sync_schedule_and_streams():
-    print("--- بدأ تشغيل التزامن الشامل (مع headers متقدمة) ---")
+    print("--- بدأ تشغيل التزامن الشامل (اليوم + الأمس + الغد) ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -15,21 +15,32 @@ def sync_schedule_and_streams():
         "Referer": "https://usirtv.com/"
     }
     
+    # الصفحات التي سنقوم بسحبها من موقع المصدر (اليوم، الأمس، الغد)
+    pages_to_scrape = [
+        SOURCE_URL,
+        f"{SOURCE_URL}/yesterday",
+        f"{SOURCE_URL}/tomorrow"
+    ]
+    
     try:
-        # 1. جلب صفحة موقع المصدر usirtv.com
-        src_response = requests.get(SOURCE_URL, headers=headers)
-        print(f"📡 حالة الاتصال بـ usirtv.com: {src_response.status_code}")
+        total_cards = []
         
-        src_soup = BeautifulSoup(src_response.text, 'html.parser')
-        
-        # البحث عن البطاقات بمحددات أدق
-        source_cards = src_soup.find_all('a', class_='card')
-        if not source_cards:
-            source_cards = src_soup.select('.card')
-            
-        print(f"📌 تم العثور على {len(source_cards)} مباراة في موقع المصدر.")
+        for page_url in pages_to_scrape:
+            try:
+                src_response = requests.get(page_url, headers=headers)
+                if src_response.status_code == 200:
+                    src_soup = BeautifulSoup(src_response.text, 'html.parser')
+                    cards = src_soup.find_all('a', class_='card')
+                    if not cards:
+                        cards = src_soup.select('.card')
+                    total_cards.extend(cards)
+                    print(f"📌 تم العثور على {len(cards)} مباراة في الصفحة: {page_url}")
+            except Exception as e:
+                print(f"⚠️ خطأ في سحب الصفحة {page_url}: {e}")
 
-        for card in source_cards:
+        print(f"📦 إجمالي المباريات المسحوبة من جميع الأيام: {len(total_cards)}")
+
+        for card in total_cards:
             match_link = card.get('href', '')
             if match_link:
                 if not match_link.startswith('http'):
@@ -42,8 +53,6 @@ def sync_schedule_and_streams():
                 away = tname_elements[1].text.strip() if len(tname_elements) > 1 else "ضيف"
                 kick_time = kick_element.get('data-kickoff', datetime.datetime.now().isoformat()) if kick_element else datetime.datetime.now().isoformat()
 
-                print(f"🔍 فحص مباراة المصدر: {home} vs {away}")
-
                 stream_url = ""
                 try:
                     match_page = requests.get(match_link, headers=headers)
@@ -55,7 +64,6 @@ def sync_schedule_and_streams():
                     else:
                         stream_url = match_link
                 except Exception as e:
-                    print(f"   ⚠️ خطأ في جلب رابط البث: {e}")
                     stream_url = match_link
 
                 match_data = {
