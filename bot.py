@@ -4,123 +4,128 @@ import datetime
 import re
 
 BASE_URL = "https://kora-live-rwzz.arcada.app"
-SOURCE_URL = "https://usirtv.com"
+SOURCE_URL = "https://kora2goal.com"
 
-def extract_real_stream(match_link, headers):
+def extract_kora2goal_stream(match_link, headers):
     try:
         match_page = requests.get(match_link, headers=headers)
-        text = match_page.text
+        match_soup = BeautifulSoup(match_page.text, 'html.parser')
         
-        # 1. البحث عن أي رابط .m3u8 في النص أو الجافاسكريبت
-        m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', text)
+        # البحث عن أي iframe للبث
+        iframe = match_soup.find('iframe')
+        if iframe and iframe.get('src'):
+            src = iframe.get('src')
+            if src.startswith('//'): src = 'https:' + src
+            elif src.startswith('/'): src = SOURCE_URL + src
+            if 'kora2goal.com' not in src:
+                return src
+
+        # البحث عن رابط .m3u8
+        m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', match_page.text)
         if m3u8_matches:
             return m3u8_matches[0]
 
-        # 2. البحث عن روابط سيرفرات البث المعروفة داخل النص أو السكريبتات
-        domain_matches = re.findall(r'https?://[^\s<>"]+?(?:fabortv|siiir|cloudflare|akbarnews|pinkshooters|livemediama|stream)[^\s<>"]*', text)
-        for d_url in domain_matches:
-            if 'usirtv.com' not in d_url and ('m3u8' in d_url or 'player' in d_url or 'embed' in d_url or 'php' in d_url):
-                return d_url
-
-        # 3. البحث العميق داخل ملفات الجافاسكريبت (<script>) عن روابط الـ m3u8 أو الـ php
-        match_soup = BeautifulSoup(text, 'html.parser')
-        for script in match_soup.find_all('script'):
-            script_text = script.string or ""
-            url_match = re.search(r'["\'](https?://[^"\']+?\.(?:m3u8|php|html)[^"\']*?)["\']', script_text)
-            if url_match:
-                found_url = url_match.group(1)
-                if 'usirtv.com' not in found_url:
-                    return found_url
-
-        # 4. البحث عن Iframe مباشر
-        for iframe in match_soup.find_all('iframe'):
-            src = iframe.get('src', '')
-            if src:
-                if src.startswith('//'): src = 'https:' + src
-                elif src.startswith('/'): src = SOURCE_URL + src
-                if 'usirtv.com' not in src:
-                    return src
-
-        return ""
+        return match_link
     except Exception as e:
-        print(f"⚠️ خطأ أثناء استخراج رابط البث: {e}")
-        return ""
+        print(f"⚠️ خطأ: {e}")
+        return match_link
 
-def update_streams_only():
-    print("--- بدأ تشغيل بوت استخراج البث العميق (النسخة الخارقة) ---")
+def sync_from_kora2goal():
+    print("--- بدأ تشغيل البوت المخصص لـ kora2goal.com ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Referer": "https://usirtv.com/"
+        "Referer": "https://kora2goal.com/"
     }
     
     try:
-        all_matches = []
-        try:
-            res_fix = requests.get(f"{BASE_URL}/api/fixtures?date={datetime.datetime.now().strftime('%Y-%m-%d')}")
-            for f in res_fix.json().get("response", []):
-                all_matches.append({"id": str(f['fixture']['id']), "home": f['teams']['home']['name'], "away": f['teams']['away']['name']})
-        except:
-            pass
-
+        existing_matches = []
         try:
             res_man = requests.get(f"{BASE_URL}/api/manual-matches")
-            for m in res_man.json():
-                all_matches.append({"id": f"manual-{m['id']}", "home": m['home_name'], "away": m['away_name']})
+            existing_matches = res_man.json()
         except:
             pass
 
-        print(f"📌 إجمالي المباريات في موقعك: {len(all_matches)}")
+        res = requests.get(SOURCE_URL, headers=headers)
+        if res.status_code != 200:
+            print(f"❌ تعذّر الاتصال بالموقع، الكود: {res.status_code}")
+            return
 
-        src_response = requests.get(SOURCE_URL, headers=headers)
-        src_soup = BeautifulSoup(src_response.text, 'html.parser')
+        soup = BeautifulSoup(res.text, 'html.parser')
         
-        source_cards = src_soup.find_all('a', class_='card')
-        if not source_cards:
-            source_cards = src_soup.select('.card')
+        match_links = []
+        for a in soup.find_all('a', href=True):
+            text = a.text.strip()
+            if 'مشاهدة' in text or 'مباراة' in text or 'بث' in text:
+                href = a['href']
+                if 'kora2goal.com' in href or href.startswith('/'):
+                    match_links.append(href)
+        
+        match_links = list(set(match_links))
+        print(f"📌 تم العثور على {len(match_links)} رابط محتمل في kora2goal.com")
 
-        source_matches = []
-        for card in source_cards:
-            match_link = card.get('href', '')
-            if match_link:
-                if not match_link.startswith('http'):
-                    match_link = SOURCE_URL + match_link
+        for link in match_links:
+            if not link.startswith('http'):
+                link = SOURCE_URL + link
+
+            try:
+                m_res = requests.get(link, headers=headers)
+                if m_res.status_code != 200:
+                    continue
                 
-                tname_elements = card.select('.tname')
-                if len(tname_elements) >= 2:
-                    source_matches.append({
-                        'home': tname_elements[0].text.strip(),
-                        'away': tname_elements[1].text.strip(),
-                        'link': match_link
-                    })
+                m_soup = BeautifulSoup(m_res.text, 'html.parser')
+                title = m_soup.title.string if m_soup.title else ""
+                
+                # استخراج اسم الفريقين من العنوان
+                clean_title = title.replace("مشاهدة", "").replace("مباراة", "").replace("بث مباشر", "").replace("كورة جول", "").replace("- kora goal", "")
+                parts = clean_title.split("ضد") if "ضد" in clean_title else clean_title.split("و")
+                
+                if len(parts) >= 2:
+                    home = parts[0].strip()
+                    away = parts[1].strip()
+                else:
+                    continue
 
-        for match in all_matches:
-            fixture_id = match['id']
-            home_team = match['home']
-            away_team = match['away']
-            
-            stream_url = ""
-            for sm in source_matches:
-                if (home_team.lower() in sm['home'].lower() or sm['home'].lower() in home_team.lower()) and \
-                   (away_team.lower() in sm['away'].lower() or sm['away'].lower() in away_team.lower()):
-                    
-                    stream_url = extract_real_stream(sm['link'], headers)
-                    break
+                stream_url = extract_kora2goal_stream(link, headers)
 
-            if stream_url:
-                payload = {
-                    "fixture_id": fixture_id,
-                    "channel_ids": [],
+                match_date = datetime.date.today().strftime("%Y-%m-%d")
+                kick_time = f"{match_date}T20:00:00Z"
+
+                existing_match = None
+                for em in existing_matches:
+                    if em['home_name'].lower() in home.lower() and em['away_name'].lower() in away.lower():
+                        existing_match = em
+                        break
+
+                match_data = {
+                    "home_name": home,
+                    "home_logo": "",
+                    "away_name": away,
+                    "away_logo": "",
+                    "league_name": "كورة جول",
+                    "league_logo": "",
+                    "match_time": kick_time,
+                    "match_date": match_date,
                     "direct_url": stream_url,
+                    "channel_ids": [],
                     "hidden": False
                 }
-                update_res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
-                print(f"   📡 تم استخراج وتحديث رابط البث الحقيقي لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
-            else:
-                print(f"   ⏳ البث لم يبدأ بعد لـ {home_team} vs {away_team}")
+
+                if existing_match:
+                    match_data["id"] = existing_match["id"]
+                    requests.post(f"{BASE_URL}/api/manual-matches", json=match_data)
+                    print(f"   🔄 تحديث: {home} vs {away}")
+                else:
+                    requests.post(f"{BASE_URL}/api/manual-matches", json=match_data)
+                    print(f"   ➕ إضافة جديدة: {home} vs {away}")
+
+            except Exception as e:
+                print(f"⚠️ خطأ في معالجة الرابط: {e}")
+
+        print("--- تم التزامن مع kora2goal بنجاح ---")
 
     except Exception as e:
         print(f"❌ حدث خطأ عام: {e}")
 
 if __name__ == "__main__":
-    update_streams_only()
+    sync_from_kora2goal()
