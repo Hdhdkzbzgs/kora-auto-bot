@@ -11,37 +11,32 @@ def extract_real_stream(match_link, headers):
         match_page = requests.get(match_link, headers=headers)
         match_soup = BeautifulSoup(match_page.text, 'html.parser')
         
-        # 1. البحث عن أي iframe مباشر في الصفحة
-        iframe = match_soup.find('iframe')
-        if iframe and iframe.get('src'):
-            src = iframe.get('src')
-            if src.startswith('//'): src = 'https:' + src
-            elif src.startswith('/'): src = SOURCE_URL + src
-            return src
-
-        # 2. البحث عن زر أو رابط مشاهدة / بث داخل الصفحة يحيل للصفحة الثانية التي فيها المشغل
-        for a in match_soup.find_all('a', href=True):
-            href = a['href']
-            text = a.text.lower()
-            if 'watch' in href or 'play' in href or 'stream' in href or 'مشاهدة' in text or 'بث' in text or '.m3u8' in href:
-                if href.startswith('//'):
-                    href = 'https:' + href
-                elif href.startswith('/'):
-                    href = SOURCE_URL + href
-                return href
+        # 1. البحث عن أي iframe حقيقي للبث (يتجنب تماماً صفحات usirtv الداخلية)
+        for iframe in match_soup.find_all('iframe'):
+            src = iframe.get('src', '')
+            if src:
+                if src.startswith('//'): 
+                    src = 'https:' + src
+                elif src.startswith('/'): 
+                    src = SOURCE_URL + src
+                
+                # نتأكد أنه ليس رابط صفحة usirtv العادية
+                if 'usirtv.com/matches' not in src and 'usirtv.com' not in src:
+                    return src
         
-        # 3. البحث عن أي رابط .m3u8 في كود الصفحة
+        # 2. البحث عن رابط .m3u8 مباشر في كود الصفحة
         m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', match_page.text)
         if m3u8_matches:
             return m3u8_matches[0]
 
-        return match_link
+        # 3. إذا لم يوجد بث حقيقي، لا نعيد أي شيء خاطئ
+        return ""
     except Exception as e:
-        print(f"⚠️ خطأ أثناء استخراج رابط المشاهدة: {e}")
-        return match_link
+        print(f"⚠️ خطأ أثناء استخراج رابط البث: {e}")
+        return ""
 
 def update_streams_only():
-    print("--- بدأ تشغيل بوت استخراج روابط البث المتقدمة ---")
+    print("--- بدأ تشغيل بوت استخراج روابط البث (النسخة الآمنة الصارمة) ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -109,9 +104,9 @@ def update_streams_only():
                     "hidden": False
                 }
                 update_res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
-                print(f"   📡 تم تحديث رابط البث لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
+                print(f"   📡 تم تحديث رابط بث حقيقي لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
             else:
-                print(f"   ⏳ لا يوجد رابط بث مباشر بعد لـ {home_team} vs {away_team}")
+                print(f"   ⏳ البث لم يبدأ بعد أو الرابط غير متوفر لـ {home_team} vs {away_team}")
 
     except Exception as e:
         print(f"❌ حدث خطأ عام: {e}")
