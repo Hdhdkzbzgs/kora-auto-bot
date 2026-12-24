@@ -1,35 +1,35 @@
-    session = build_session()
+"""Kora Live synchronizer for Fabor TV.
 
-    try:
-        existing = get_json(session, f"{BASE_URL}/api/manual-matches")
-        if not isinstance(existing, list):
-            raise RuntimeError("/api/manual-matches did not return a JSON array")
-    except (requests.RequestException, RuntimeError) as exc:
-        log.exception("Cannot read existing matches; stopping to avoid duplicate/unsafe writes: %s", exc)
-        return 1
+Only records previously created by this bot (league_name == SOURCE_MARKER)
+are updated. Existing manually-created matches are left untouched.
+"""
 
-    cards = fetch_cards(session)
-    log.info("Discovered %d cards across yesterday/today/tomorrow", len(cards))
-    seen = set()
-    added_or_updated = 0
+from __future__ import annotations
 
-    for card, match_date in cards:
-        try:
-            data = make_match_data(card, match_date, session)
-            if not data:
-                continue
-            key = (data["home_name"].casefold(), data["away_name"].casefold(), match_date)
-            if key in seen:
-                continue
-            seen.add(key)
-            sync_match(session, data, existing)
-            added_or_updated += 1
-        except (requests.RequestException, ValueError, KeyError) as exc:
-            log.exception("Error processing one match: %s", exc)
+import logging
+import os
+import re
+import sys
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo
 
-    log.info("Sync finished. Processed %d unique fixtures.", added_or_updated)
-    return 0
+import requests
+from bs4 import BeautifulSoup
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
+BASE_URL = os.getenv("KORA_API_BASE_URL", "https://kora-live-rwzz.arcada.app").rstrip("/")
+SOURCE_URL = os.getenv("FAVOR_SOURCE_URL", "https://fabor-tv.vip").rstrip("/")
+SOURCE_MARKER = "فابور تيفي"
+TIMEOUT = (8, 20)  # connect timeout, read timeout
+MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 
-if __name__ == "__main__":
-    sys.exit(main())
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("kora-live-bot")
+
