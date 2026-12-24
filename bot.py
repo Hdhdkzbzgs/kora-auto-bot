@@ -1,141 +1,117 @@
 import requests
 from bs4 import BeautifulSoup
 import datetime
+import re
 
 BASE_URL = "https://kora-live-rwzz.arcada.app"
 SOURCE_URL = "https://usirtv.com"
 
-def sync_full_site_data():
-    print("--- بدأ التزامن الشامل والذكي من usirtv.com (لوغوهات، توقيت، وروابط) ---")
+def extract_real_stream(match_link, headers):
+    try:
+        match_page = requests.get(match_link, headers=headers)
+        match_soup = BeautifulSoup(match_page.text, 'html.parser')
+        
+        # 1. البحث عن أي iframe لا ينتمي إلى موقع usirtv (يعني مشغل البث الحقيقي)
+        iframes = match_soup.find_all('iframe')
+        for iframe in iframes:
+            src = iframe.get('src', '')
+            if src and 'usirtv.com' not in src:
+                if src.startswith('//'):
+                    src = 'https:' + src
+                elif src.startswith('/'):
+                    src = SOURCE_URL + src
+                return src
+        
+        # 2. البحث عن رابط .m3u8 مباشر داخل كود الصفحة إذا وجد
+        page_text = match_page.text
+        m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', page_text)
+        if m3u8_matches:
+            return m3u8_matches[0]
+
+        return ""
+    except Exception as e:
+        print(f"⚠️ خطأ أثناء استخراج رابط البث: {e}")
+        return ""
+
+def update_streams_only():
+    print("--- بدأ تشغيل بوت استخراج روابط البث الحقيقية ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://usirtv.com/"
     }
     
-    today_str = datetime.date.today().strftime("%Y-%m-%d")
-    yesterday_str = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-    tomorrow_str = (datetime.date.today() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-
-    pages_to_scrape = [
-        (SOURCE_URL, today_str),
-        (f"{SOURCE_URL}/yesterday", yesterday_str),
-        (f"{SOURCE_URL}/tomorrow", tomorrow_str)
-    ]
-    
     try:
-        # 1. جلب المباريات الموجودة مسبقاً لمنع التكرار
-        existing_matches = []
+        # 1. جلب المباريات الموجودة في موقعك
+        all_matches = []
         try:
-            res_man = requests.get(f"{BASE_URL}/api/manual-matches")
-            existing_matches = res_man.json()
+            res_fix = requests.get(f"{BASE_URL}/api/fixtures?date={datetime.datetime.now().strftime('%Y-%m-%d')}")
+            for f in res_fix.json().get("response", []):
+                all_matches.append({"id": str(f['fixture']['id']), "home": f['teams']['home']['name'], "away": f['teams']['away']['name']})
         except:
             pass
 
-        total_cards = []
-        for page_url, match_date in pages_to_scrape:
-            try:
-                res = requests.get(page_url, headers=headers)
-                if res.status_code == 200:
-                    soup = BeautifulSoup(res.text, 'html.parser')
-                    cards = soup.find_all('a', class_='card')
-                    if not cards:
-                        cards = soup.select('.card')
-                    
-                    for card in cards:
-                        total_cards.append((card, match_date))
-            except Exception as e:
-                print(f"⚠️ خطأ في سحب الصفحة {page_url}: {e}")
+        try:
+            res_man = requests.get(f"{BASE_URL}/api/manual-matches")
+            for m in res_man.json():
+                all_matches.append({"id": f"manual-{m['id']}", "home": m['home_name'], "away": m['away_name']})
+        except:
+            pass
 
-        print(f"📌 إجمالي البطاقات المكتشفة في المصدر: {len(total_cards)}")
+        print(f"📌 إجمالي المباريات في موقعك: {len(all_matches)}")
 
-        for card, match_date in total_cards:
+        # 2. جلب موقع المصدر usirtv.com
+        src_response = requests.get(SOURCE_URL, headers=headers)
+        src_soup = BeautifulSoup(src_response.text, 'html.parser')
+        
+        source_cards = src_soup.find_all('a', class_='card')
+        if not source_cards:
+            source_cards = src_soup.select('.card')
+
+        source_matches = []
+        for card in source_cards:
             match_link = card.get('href', '')
             if match_link:
                 if not match_link.startswith('http'):
                     match_link = SOURCE_URL + match_link
                 
-                # استخراج أسماء الفرق
                 tname_elements = card.select('.tname')
-                if len(tname_elements) < 2:
-                    continue
-                
-                home = tname_elements[0].text.strip()
-                away = tname_elements[1].text.strip()
+                if len(tname_elements) >= 2:
+                    source_matches.append({
+                        'home': tname_elements[0].text.strip(),
+                        'away': tname_elements[1].text.strip(),
+                        'link': match_link
+                    })
 
-                # استخراج شعارات (لوغوهات) الفرق من الصور داخل البطاقة
-                home_logo = ""
-                away_logo = ""
-                crest_images = card.select('img')
-                if len(crest_images) >= 2:
-                    home_logo = crest_images[0].get('src', '')
-                    away_logo = crest_images[1].get('src', '')
-                    if home_logo and not home_logo.startswith('http'):
-                        home_logo = SOURCE_URL + home_logo
-                    if away_logo and not away_logo.startswith('http'):
-                        away_logo = SOURCE_URL + away_logo
+        # 3. المطابقة واستخراج الرابط الحقيقي
+        for match in all_matches:
+            fixture_id = match['id']
+            home_team = match['home']
+            away_team = match['away']
+            
+            stream_url = ""
+            for sm in source_matches:
+                if (home_team.lower() in sm['home'].lower() or sm['home'].lower() in home_team.lower()) and \
+                   (away_team.lower() in sm['away'].lower() or sm['away'].lower() in away_team.lower()):
+                    
+                    # استخراج رابط البث الحقيقي حصرياً
+                    stream_url = extract_real_stream(sm['link'], headers)
+                    break
 
-                # استخراج التوقيت الحقيقي بدقة
-                kick_element = card.select_one('.kick')
-                kick_time = ""
-                if kick_element and kick_element.has_attr('data-kickoff'):
-                    kick_time = kick_element['data-kickoff']
-                
-                # ضبط التوقيت حسب الأيام لضمان ظهور الحالة الصحيحة (منتهية، قادمة)
-                if not kick_time:
-                    if match_date == yesterday_str:
-                        kick_time = f"{match_date}T14:00:00Z"
-                    elif match_date == tomorrow_str:
-                        kick_time = f"{match_date}T20:00:00Z"
-                    else:
-                        kick_time = f"{match_date}T18:00:00Z"
-
-                # جلب رابط البث (iframe) من صفحة المباراة
-                stream_url = ""
-                try:
-                    match_page = requests.get(match_link, headers=headers)
-                    match_soup = BeautifulSoup(match_page.text, 'html.parser')
-                    iframe = match_soup.find('iframe')
-                    if iframe and iframe.get('src'):
-                        stream_url = iframe.get('src')
-                    else:
-                        stream_url = match_link
-                except:
-                    stream_url = match_link
-
-                # التحقق هل المباراة موجودة مسبقاً لتجنب التكرار وتحديثها
-                existing_match = None
-                for em in existing_matches:
-                    if em['home_name'].lower() == home.lower() and em['away_name'].lower() == away.lower() and em.get('match_date') == match_date:
-                        existing_match = em
-                        break
-
-                match_data = {
-                    "home_name": home,
-                    "home_logo": home_logo,
-                    "away_name": away,
-                    "away_logo": away_logo,
-                    "league_name": "مباريات اليوم",
-                    "league_logo": "",
-                    "match_time": kick_time,
-                    "match_date": match_date,
-                    "direct_url": stream_url,
+            if stream_url:
+                payload = {
+                    "fixture_id": fixture_id,
                     "channel_ids": [],
+                    "direct_url": stream_url,
                     "hidden": False
                 }
-
-                if existing_match:
-                    match_data["id"] = existing_match["id"]
-                    requests.post(f"{BASE_URL}/api/manual-matches", json=match_data)
-                    print(f"   🔄 تحديث: {home} vs {away} ({match_date})")
-                else:
-                    requests.post(f"{BASE_URL}/api/manual-matches", json=match_data)
-                    print(f"   ➕ إضافة جديدة: {home} vs {away} ({match_date})")
-
-        print("--- تم التزامن الشامل بنجاح ---")
+                update_res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
+                print(f"   📡 تم إرسال رابط البث الحقيقي لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
+            else:
+                print(f"   ⏳ لا يوجد رابط بث مباشر بعد لـ {home_team} vs {away_team}")
 
     except Exception as e:
         print(f"❌ حدث خطأ عام: {e}")
 
 if __name__ == "__main__":
-    sync_full_site_data()
+    update_streams_only()
