@@ -14,11 +14,13 @@
   4) عندما تكون المباراة مباشرة، استخراج رابط المشغل الحقيقي القابل للتضمين (iframe)
      من سلسلة إعادة التوجيه: koraylive.kora-live.app -> n2.sirtv.info -> playerv5.php
      وإرساله لموقعك ليعمل البث داخل المشغل بدون رسالة "n'autorise pas la connexion".
+  5) سحب النتائج (الأهداف) من بطاقات المصدر وإظهارها فـ الموقع (المنتهية والجارية).
 
 المتطلبات (يثبتها GitHub Actions تلقائياً):
     pip install requests beautifulsoup4
 """
 
+import json
 import re
 import sys
 import time
@@ -32,8 +34,8 @@ try:
     from zoneinfo import ZoneInfo
     MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 except Exception:
-    # احتياط لو مكتبة المنطقة الزمنية غير متوفرة
-    MOROCCO_TZ = timezone(timedelta(hours=1))
+    # المغرب حالياً فـ توقيت غرينيتش (GMT / UTC+0)
+    MOROCCO_TZ = timezone.utc
 
 # ====================== الإعدادات ======================
 BASE_URL = "https://kora-live-rwzz.arcada.app"   # رابط موقعك (بدله إذا غيرت الاستضافة)
@@ -171,6 +173,22 @@ def scrape_cards(html):
         classes = card.get("class") or []
         is_live = "live" in classes
         is_finished = "finished" in classes
+        # البطاقات اللي فيها نتيجة ظاهرة (مباشر / منتهية / جارية)
+        score_visible = (is_live or is_finished) and "not-started" not in classes
+
+        # استخراج النتيجة (مثلاً 3 - 2) من بطاقة المصدر
+        home_score = None
+        away_score = None
+        result_el = card.select_one(".MT_Result")
+        if result_el:
+            goals = result_el.select(".RS-goals")
+            if len(goals) >= 2:
+                try:
+                    home_score = int(goals[0].get_text(strip=True))
+                    away_score = int(goals[1].get_text(strip=True))
+                except (TypeError, ValueError):
+                    home_score = None
+                    away_score = None
 
         home_block = card.select_one(".MT_Team.TM1") or card.select_one(".MT_Team:not(.TM2)")
         away_block = card.select_one(".MT_Team.TM2")
@@ -221,6 +239,9 @@ def scrape_cards(html):
             "match_date": kickoff.astimezone(timezone.utc).date().isoformat(),
             "is_live": is_live,
             "is_finished": is_finished,
+            "score_visible": score_visible,
+            "home_score": home_score,
+            "away_score": away_score,
             "link": link,
             "card_id": card.get("id", ""),
         })
@@ -418,6 +439,135 @@ def is_embeddable(url):
     return True
 
 
+# ====================== نتائج المباريات (عرض النتيجة فـ الموقع) ======================
+RESULTS_SLOT = "footer"
+RESULTS_MARKER_START = "<!--KORA_SCORES_START-->"
+RESULTS_MARKER_END = "<!--KORA_SCORES_END-->"
+
+RESULTS_SCRIPT_TEMPLATE = r"""<script>
+(function () {
+  var RESULTS = __KORA_RESULTS__;
+  if (!RESULTS || typeof RESULTS !== "object") return;
+  function clean(s) {
+    return (s || "").replace(/\s+/g, " ").trim();
+  }
+  var STATE = window.__koraScorePatcher || (window.__koraScorePatcher = { results: null, started: false });
+  STATE.results = RESULTS;
+  function patch() {
+    var map = STATE.results || {};
+    var rows = document.querySelectorAll("div.grid.grid-cols-3.items-center.gap-2");
+    for (var i = 0; i < rows.length; i++) {
+      var cols = rows[i].children;
+      if (!cols || cols.length !== 3) continue;
+      var homeEl = cols[0].querySelector("span");
+      var awayEl = cols[2].querySelector("span");
+      if (!homeEl || !awayEl) continue;
+      var key = clean(homeEl.textContent) + "|" + clean(awayEl.textContent);
+      if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+      var score = map[key];
+      var mid = cols[1];
+      var box = null;
+      for (var j = 0; j < mid.children.length; j++) {
+        var ch = mid.children[j];
+        if (ch.tagName !== "DIV") continue;
+        var sp = ch.children;
+        if (sp.length === 3 && sp[0].tagName === "SPAN" && sp[1].tagName === "SPAN" && sp[2].tagName === "SPAN" && clean(sp[1].textContent) === "-") {
+          box = sp;
+          break;
+        }
+      }
+      if (!box) continue;
+      var h = String(score[0]);
+      var a = String(score[1]);
+      if (clean(box[0].textContent) !== h) box[0].textContent = h;
+      if (clean(box[2].textContent) !== a) box[2].textContent = a;
+    }
+  }
+  if (STATE.started) {
+    patch();
+    return;
+  }
+  STATE.started = true;
+  var timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () { timer = null; patch(); }, 60);
+  }
+  patch();
+  if (window.MutationObserver) {
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  setInterval(patch, 3000);
+})();
+</script>"""
+
+
+def build_results_map(cards):
+    """بناء خريطة النتائج: 'الفريق المستضيف|الفريق الضيف' -> [أهداف المستضيف، أهداف الضيف]."""
+    results = {}
+    for c in cards:
+        if not c.get("score_visible"):
+            continue
+        hg, ag = c.get("home_score"), c.get("away_score")
+        if hg is None or ag is None:
+            continue
+        key = f"{c['home_name'].strip()}|{c['away_name'].strip()}"
+        results[key] = [int(hg), int(ag)]
+    return results
+
+
+def build_results_script(results_map):
+    data = json.dumps(results_map, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return RESULTS_SCRIPT_TEMPLATE.replace("__KORA_RESULTS__", data)
+
+
+def update_site_results(results_map):
+    """
+    الموقع ما كيقبلش النتائج ضمن /api/manual-matches (الحقول الزائدة كيتجاهلها)
+    وكيعرض دائماً 0-0 للمباريات اليدوية. لهذا كنحقنو script صغير داخل خانة
+    الإعلان footer (بلا ما نمسحو كود الإعلان الأصلي) كيصصح النتيجة فـ البطاقات.
+    """
+    if not results_map:
+        log("ℹ️ ما كاين حتى نتيجة لتحيينها دابا")
+        return False
+
+    code, rows = http_json("GET", f"{BASE_URL}/api/ad-codes")
+    if code != 200 or not isinstance(rows, list):
+        log(f"   ⚠️ تعذّر جلب أكواد الإعلانات لتحيين النتائج (رد: {code})")
+        return False
+
+    row = next((r for r in rows if r.get("slot") == RESULTS_SLOT), None)
+    if row is None:
+        row = next(
+            (r for r in rows if r.get("slot") in ("footer", "header", "below_days", "in_grid")),
+            None,
+        )
+    if row is None:
+        log("   ⚠️ ما لقيتش خانة مناسبة باش نحط فيها عرض النتائج")
+        return False
+
+    original = row.get("code") or ""
+    marker_re = re.compile(
+        r"\n?\s*" + re.escape(RESULTS_MARKER_START) + r".*?" + re.escape(RESULTS_MARKER_END) + r"\s*",
+        re.S,
+    )
+    base_code = marker_re.sub("\n", original).rstrip()
+    block = RESULTS_MARKER_START + "\n" + build_results_script(results_map) + "\n" + RESULTS_MARKER_END
+    new_code = (base_code + "\n" + block + "\n") if base_code else (block + "\n")
+
+    payload = {
+        "slot": row.get("slot") or RESULTS_SLOT,
+        "code": new_code,
+        "active": True if row.get("active") is None else bool(row.get("active")),
+    }
+    code2, _ = http_json("POST", f"{BASE_URL}/api/ad-codes", payload)
+    if code2 not in (200, 201):
+        log(f"   ⚠️ فشل تحيين عرض النتائج فـ الموقع (رد: {code2})")
+        return False
+    log(f"   📊 تحيّن عرض النتائج فـ الموقع: {len(results_map)} مباراة")
+    return True
+
+
 # ====================== التزامن مع موقعك ======================
 def main():
     log("=" * 62)
@@ -547,10 +697,18 @@ def main():
 
         ts = card["kickoff"].astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M")
         state = "🔴 مباشر" if card["is_live"] else ("⚪ منتهية" if card["is_finished"] else "⏳ قادمة")
+        score_txt = ""
+        if card.get("score_visible") and card.get("home_score") is not None and card.get("away_score") is not None:
+            score_txt = f" | النتيجة: {card['home_score']}-{card['away_score']}"
         icon = "🔄" if action == "تحديث" else "➕"
-        log(f"   {icon} {action}: {label} | {ts} (المغرب) | {card['league_name']} | {state}")
+        log(f"   {icon} {action}: {label} | {ts} (المغرب) | {card['league_name']} | {state}{score_txt}")
         if stream_url:
             log(f"      📡 رابط البث: {stream_url}")
+
+    # 4) إرسال النتائج لموقعك باش تبان فـ البطاقات (المنتهية والجارية)
+    log("-" * 62)
+    results_map = build_results_map(scraped)
+    update_site_results(results_map)
 
     log("-" * 62)
     log(f"✅ انتهى البوت: أُضيف {added} | حُدّث {updated} | فيهم بث مباشر {with_stream} | فشل {failed}")
