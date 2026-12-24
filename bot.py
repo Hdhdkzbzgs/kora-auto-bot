@@ -11,30 +11,37 @@ def extract_real_stream(match_link, headers):
         match_page = requests.get(match_link, headers=headers)
         match_soup = BeautifulSoup(match_page.text, 'html.parser')
         
-        # 1. البحث عن أي iframe لا ينتمي إلى موقع usirtv (يعني مشغل البث الحقيقي)
-        iframes = match_soup.find_all('iframe')
-        for iframe in iframes:
-            src = iframe.get('src', '')
-            if src and 'usirtv.com' not in src:
-                if src.startswith('//'):
-                    src = 'https:' + src
-                elif src.startswith('/'):
-                    src = SOURCE_URL + src
-                return src
+        # 1. البحث عن أي iframe مباشر في الصفحة
+        iframe = match_soup.find('iframe')
+        if iframe and iframe.get('src'):
+            src = iframe.get('src')
+            if src.startswith('//'): src = 'https:' + src
+            elif src.startswith('/'): src = SOURCE_URL + src
+            return src
+
+        # 2. البحث عن زر أو رابط مشاهدة / بث داخل الصفحة يحيل للصفحة الثانية التي فيها المشغل
+        for a in match_soup.find_all('a', href=True):
+            href = a['href']
+            text = a.text.lower()
+            if 'watch' in href or 'play' in href or 'stream' in href or 'مشاهدة' in text or 'بث' in text or '.m3u8' in href:
+                if href.startswith('//'):
+                    href = 'https:' + href
+                elif href.startswith('/'):
+                    href = SOURCE_URL + href
+                return href
         
-        # 2. البحث عن رابط .m3u8 مباشر داخل كود الصفحة إذا وجد
-        page_text = match_page.text
-        m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', page_text)
+        # 3. البحث عن أي رابط .m3u8 في كود الصفحة
+        m3u8_matches = re.findall(r'https?://[^\s<>"]+?\.m3u8[^\s<>"]*', match_page.text)
         if m3u8_matches:
             return m3u8_matches[0]
 
-        return ""
+        return match_link
     except Exception as e:
-        print(f"⚠️ خطأ أثناء استخراج رابط البث: {e}")
-        return ""
+        print(f"⚠️ خطأ أثناء استخراج رابط المشاهدة: {e}")
+        return match_link
 
 def update_streams_only():
-    print("--- بدأ تشغيل بوت استخراج روابط البث الحقيقية ---")
+    print("--- بدأ تشغيل بوت استخراج روابط البث المتقدمة ---")
     
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -42,7 +49,6 @@ def update_streams_only():
     }
     
     try:
-        # 1. جلب المباريات الموجودة في موقعك
         all_matches = []
         try:
             res_fix = requests.get(f"{BASE_URL}/api/fixtures?date={datetime.datetime.now().strftime('%Y-%m-%d')}")
@@ -60,7 +66,6 @@ def update_streams_only():
 
         print(f"📌 إجمالي المباريات في موقعك: {len(all_matches)}")
 
-        # 2. جلب موقع المصدر usirtv.com
         src_response = requests.get(SOURCE_URL, headers=headers)
         src_soup = BeautifulSoup(src_response.text, 'html.parser')
         
@@ -83,7 +88,6 @@ def update_streams_only():
                         'link': match_link
                     })
 
-        # 3. المطابقة واستخراج الرابط الحقيقي
         for match in all_matches:
             fixture_id = match['id']
             home_team = match['home']
@@ -94,7 +98,6 @@ def update_streams_only():
                 if (home_team.lower() in sm['home'].lower() or sm['home'].lower() in home_team.lower()) and \
                    (away_team.lower() in sm['away'].lower() or sm['away'].lower() in away_team.lower()):
                     
-                    # استخراج رابط البث الحقيقي حصرياً
                     stream_url = extract_real_stream(sm['link'], headers)
                     break
 
@@ -106,7 +109,7 @@ def update_streams_only():
                     "hidden": False
                 }
                 update_res = requests.post(f"{BASE_URL}/api/match-links", json=payload)
-                print(f"   📡 تم إرسال رابط البث الحقيقي لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
+                print(f"   📡 تم تحديث رابط البث لـ {home_team} vs {away_team} -> رد السيرفر: {update_res.status_code}")
             else:
                 print(f"   ⏳ لا يوجد رابط بث مباشر بعد لـ {home_team} vs {away_team}")
 
