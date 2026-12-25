@@ -38,7 +38,7 @@ except Exception:
     MOROCCO_TZ = timezone.utc
 
 # ====================== الإعدادات ======================
-BASE_URL = "https://kora-live-murex.vercel.app""   # رابط موقعك (بدله إذا غيرت الاستضافة)
+BASE_URL = "https://kora-live-murex.vercel.app"
 SOURCE_URL = "https://livekooray.net"             # موقع المصدر
 SOURCE_BASE = SOURCE_URL + "/"
 
